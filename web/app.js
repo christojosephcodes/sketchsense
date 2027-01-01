@@ -20,7 +20,7 @@
     bicycle: "🚲",
     car: "🚗",
     cat: "🐱",
-    clock: "⏰",
+    clock: "🕑",
     cloud: "☁️",
     crown: "👑",
     fish: "🐟",
@@ -32,7 +32,6 @@
     sun: "☀️",
     umbrella: "☂️",
     airplane: "✈️",
-    banana: "🍌",
     book: "📖",
     butterfly: "🦋",
     camera: "📷",
@@ -57,6 +56,11 @@
     tree: "🌳",
     watch: "⌚",
     wristwatch: "⌚",
+    cactus: "🌵",
+    castle: "🏰",
+    cake: "🎂",
+    tent: "⛺",
+    spider: "🕷️",
   };
 
   // DOM elements

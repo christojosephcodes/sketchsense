@@ -1,5 +1,5 @@
 """Train a lightweight 4-block 64x64 CNN on Google Quick, Draw! simplified .ndjson
-vector stroke data (40 classes) and export it to TensorFlow.js LayersModel format.
+vector stroke data (44 classes) and export it to TensorFlow.js LayersModel format.
 
 Usage:
     python training/train_model.py
@@ -46,7 +46,6 @@ CLASSES = [
     "sun",
     "umbrella",
     "airplane",
-    "banana",
     "book",
     "butterfly",
     "camera",
@@ -70,6 +69,11 @@ CLASSES = [
     "sword",
     "tree",
     "wristwatch",
+    "cactus",
+    "castle",
+    "cake",
+    "tent",
+    "spider",
 ]
 
 GCS_SIMPLIFIED_URL = "https://storage.googleapis.com/quickdraw_dataset/full/simplified"
@@ -573,7 +577,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
 
     parser = argparse.ArgumentParser(
-        description="Train SketchSense v2 (40-class 64x64 CNN) and export to TF.js"
+        description="Train SketchSense v2 (44-class 64x64 CNN) and export to TF.js"
     )
     parser.add_argument(
         "--data-dir",

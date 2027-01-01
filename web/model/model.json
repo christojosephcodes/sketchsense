@@ -324,7 +324,7 @@
               "name": "dense_2",
               "trainable": true,
               "dtype": "float32",
-              "units": 40,
+              "units": 44,
               "activation": "softmax",
               "use_bias": true,
               "kernel_initializer": {
@@ -441,14 +441,14 @@
           "name": "dense_2/kernel",
           "shape": [
             256,
-            40
+            44
           ],
           "dtype": "float32"
         },
         {
           "name": "dense_2/bias",
           "shape": [
-            40
+            44
           ],
           "dtype": "float32"
         }
