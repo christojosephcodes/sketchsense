@@ -384,6 +384,8 @@ body {
 }
 
 .pen-label {
+  display: inline-block;
+  min-width: 72px;
   font-size: 0.76rem;
   font-weight: 700;
   color: var(--text-muted);
@@ -487,11 +489,16 @@ body {
   background: var(--surface-muted);
 }
 
-.btn-tool.is-active {
-  background: var(--text);
+.btn-tool.is-active,
+.btn-tool.is-active:hover:not(:disabled) {
+  background: #111827;
   color: #ffffff;
-  border-color: var(--text);
+  border-color: #111827;
   box-shadow: 0 0 0 2px var(--accent);
+}
+
+.btn-tool.is-active:hover:not(:disabled) {
+  background: #1f2937;
 }
 
 .btn-danger-soft {

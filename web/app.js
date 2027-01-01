@@ -67,6 +67,7 @@
 
   const canvasEmptyPrompt = document.getElementById("canvasEmptyPrompt");
   const canvasEmptyText = document.getElementById("canvasEmptyText");
+  const penSizeLabel = document.getElementById("penSizeLabel");
   const penSizeSlider = document.getElementById("penSizeSlider");
   const penPreviewDot = document.getElementById("penPreviewDot");
   const penSizeValue = document.getElementById("penSizeValue");
@@ -199,6 +200,12 @@
     if (eraserBtn) {
       eraserBtn.classList.toggle("is-active", isEraser);
       eraserBtn.setAttribute("aria-pressed", String(isEraser));
+    }
+    if (penSizeLabel) {
+      penSizeLabel.textContent = isEraser ? "Eraser Size" : "Pen Size";
+    }
+    if (penSizeSlider) {
+      penSizeSlider.setAttribute("aria-label", isEraser ? "Eraser Size" : "Pen Size");
     }
     if (penPreviewDot) {
       penPreviewDot.classList.toggle("is-eraser", isEraser);
