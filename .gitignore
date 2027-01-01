@@ -1,0 +1,18 @@
+# Training dataset cache
+training/data/
+*.npy
+*.npy.part
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

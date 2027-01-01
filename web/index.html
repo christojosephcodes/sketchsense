@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SketchSense — Real-Time Client-Side Doodle Recognition</title>
+  <meta name="description" content="SketchSense is a 100% client-side AI doodle recognizer powered by TensorFlow.js. Draw one of 15 objects and watch the neural network guess in real time." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">✏️</div>
+        <div>
+          <h1 class="brand-title">SketchSense</h1>
+          <p class="brand-sub">Real-Time Client-Side Doodle Recognition with TensorFlow.js</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="mode-switch" role="group" aria-label="Application mode">
+          <button id="modeFreeBtn" class="mode-btn is-active" type="button" aria-pressed="true">
+            Free Draw
+          </button>
+          <button id="modeGameBtn" class="mode-btn" type="button" aria-pressed="false">
+            Game Mode
+          </button>
+        </div>
+
+        <div id="modelStatus" class="status-pill is-loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="modelStatusText">Loading model…</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Game Mode HUD -->
+    <section id="gameHud" class="game-hud hidden" aria-label="Game Mode status">
+      <div class="game-hud-main">
+        <div class="prompt-block">
+          <span class="prompt-label">Draw this</span>
+          <div class="prompt-target">
+            <span id="gamePromptEmoji" class="prompt-emoji" aria-hidden="true">⭐</span>
+            <span id="gamePromptWord" class="prompt-word">star</span>
+          </div>
+        </div>
+
+        <div class="timer-block">
+          <div class="timer-header">
+            <span class="timer-label">Time left</span>
+            <span id="gameTimerText" class="timer-value">30.0s</span>
+          </div>
+          <div class="timer-track" aria-hidden="true">
+            <div id="gameTimerBar" class="timer-fill"></div>
+          </div>
+        </div>
+
+        <div class="score-block">
+          <div class="score-item">
+            <span class="score-label">Score</span>
+            <span id="gameScore" class="score-value">0</span>
+          </div>
+          <div class="score-divider" aria-hidden="true"></div>
+          <div class="score-item">
+            <span class="score-label">Best</span>
+            <span id="gameHighScore" class="score-value is-best">0</span>
+          </div>
+        </div>
+
+        <button id="gameSkipBtn" class="btn btn-secondary btn-sm" type="button" title="Skip to a new prompt">
+          Skip
+        </button>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <!-- Left: Drawing Canvas Stage -->
+      <section class="card stage-card" aria-label="Drawing canvas">
+        <div class="card-header">
+          <div class="stage-heading">
+            <h2 class="card-title">Sketchpad</h2>
+            <span id="strokeHint" class="subtle-hint">Draw with mouse or touch</span>
+          </div>
+          <div class="toolbar">
+            <div class="pen-control" title="Adjust pen thickness (8px–32px)">
+              <label for="penSizeSlider" class="pen-label">Pen Size</label>
+              <span class="pen-preview-frame" aria-hidden="true">
+                <span id="penPreviewDot" class="pen-preview-dot"></span>
+              </span>
+              <input
+                id="penSizeSlider"
+                class="pen-slider"
+                type="range"
+                min="8"
+                max="32"
+                step="1"
+                value="20"
+                aria-label="Pen Size"
+              />
+              <span id="penSizeValue" class="pen-value">20px</span>
+            </div>
+            <button id="undoBtn" class="btn btn-secondary" type="button" disabled title="Undo last stroke (Ctrl+Z)">
+              Undo
+            </button>
+            <button id="clearBtn" class="btn btn-danger-soft" type="button" disabled title="Clear canvas (Esc)">
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <div class="canvas-wrapper">
+          <canvas
+            id="drawCanvas"
+            width="420"
+            height="420"
+            aria-label="Drawing canvas. Draw a doodle here."
+          ></canvas>
+
+          <div id="canvasEmptyPrompt" class="canvas-placeholder" aria-hidden="true">
+            <span class="placeholder-icon">🎨</span>
+            <span>Sketch anything from the 15 categories</span>
+          </div>
+
+          <!-- Game Mode Win / Timeout Overlay -->
+          <div id="gameOverlay" class="game-overlay hidden" role="alertdialog" aria-live="assertive">
+            <div class="overlay-card">
+              <div id="overlayEmoji" class="overlay-emoji" aria-hidden="true">🎉</div>
+              <h3 id="overlayTitle" class="overlay-title">Nailed it!</h3>
+              <p id="overlayMessage" class="overlay-message">Recognized star at 92.4% confidence.</p>
+              <button id="overlayActionBtn" class="btn btn-primary" type="button">Next Doodle</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Predictions & Model Input Preview -->
+      <aside class="sidebar">
+        <section class="card predictions-card" aria-label="Top 5 AI predictions">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Top-5 Predictions</h2>
+              <p id="predictionMeta" class="subtle-hint">Updates automatically after each stroke</p>
+            </div>
+            <div class="preview-box" title="Exact 28×28 inverted grayscale tensor sent to the CNN">
+              <canvas id="previewCanvas" width="28" height="28" aria-label="28 by 28 model input preview"></canvas>
+              <span class="preview-caption">28×28</span>
+            </div>
+          </div>
+
+          <div id="topGuessBanner" class="top-guess-banner is-idle" aria-live="polite">
+            <span class="top-guess-label">Waiting for your first stroke…</span>
+          </div>
+
+          <ol id="predictionsList" class="predictions-list" aria-label="Confidence bars">
+            <!-- Populated dynamically by app.js -->
+          </ol>
+        </section>
+
+        <section class="card classes-card" aria-label="Supported doodle categories">
+          <div class="card-header compact">
+            <h2 class="card-title">15 Recognized Classes</h2>
+            <span class="subtle-hint">Try drawing any of these</span>
+          </div>
+          <div id="classChips" class="class-chips">
+            <!-- Populated from classes.json -->
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>SketchSense · Runs 100% locally in your browser via TensorFlow.js v4.22.0 · No server or data upload</span>
+    </footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
