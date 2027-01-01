@@ -1,5 +1,5 @@
 # SketchSense
-
+Live Demo : https://sketchsense-web.vercel.app/
 **Real-Time Client-Side Doodle Recognition with TensorFlow.js**
 
 SketchSense is a 100% client-side AI web application that recognizes hand-drawn doodles directly in the browser — with zero backend, zero database, and zero network latency after initial page load. Ready for instant static deployment on **Vercel** or **GitHub Pages**.
