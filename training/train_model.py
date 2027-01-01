@@ -1,29 +1,33 @@
-"""Train a lightweight 3-layer CNN on Google Quick, Draw! bitmap data
-and export it to TensorFlow.js LayersModel format for client-side inference.
+"""Train a lightweight 4-block 64x64 CNN on Google Quick, Draw! simplified .ndjson
+vector stroke data (40 classes) and export it to TensorFlow.js LayersModel format.
 
 Usage:
     python training/train_model.py
-    python training/train_model.py --data-dir /path/to/cache --epochs 12 --samples 10000
+    python training/train_model.py --data-dir /path/to/cache --epochs 15 --samples 6000
 """
 
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import math
-import os
-import sys
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
-from numpy.lib import format as np_format
 import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers
+
+try:
+    import cv2  # type: ignore
+
+    HAS_CV2 = True
+except ImportError:
+    HAS_CV2 = False
+    from PIL import Image, ImageDraw
 
 CLASSES = [
     "apple",
@@ -41,147 +45,261 @@ CLASSES = [
     "star",
     "sun",
     "umbrella",
+    "airplane",
+    "banana",
+    "book",
+    "butterfly",
+    "camera",
+    "cup",
+    "diamond",
+    "eyeglasses",
+    "hamburger",
+    "hat",
+    "headphones",
+    "ice cream",
+    "laptop",
+    "leaf",
+    "lightning",
+    "moon",
+    "mountain",
+    "mushroom",
+    "pizza",
+    "sailboat",
+    "scissors",
+    "smiley face",
+    "sword",
+    "tree",
+    "wristwatch",
 ]
 
-GCS_BASE_URL = "https://storage.googleapis.com/quickdraw_dataset/full/numpy_bitmap"
+GCS_SIMPLIFIED_URL = "https://storage.googleapis.com/quickdraw_dataset/full/simplified"
+IMG_SIZE = 64
+PADDING_PX = 4
+SUPERSAMPLE = 2  # Render at 128x128 with 5px stroke -> downscale to 64x64 (~2.5px AA stroke)
+STROKE_WIDTH_HI = 5
 SHARD_SIZE_BYTES = 4 * 1024 * 1024  # 4 MB standard TF.js shard size
-IMAGE_BYTES = 28 * 28
 
 
-def download_class_npy(class_name: str, data_dir: Path, samples_per_class: int) -> Path:
-    """Download a class .npy bitmap file from Google's Quick, Draw! GCS bucket.
+def rasterize_drawing(drawing: list[list[list[float]]]) -> np.ndarray:
+    """Rasterize Quick, Draw! simplified vector strokes (0..255 coords) onto a
+    64x64 grayscale uint8 image (white strokes on black background, ~4px padding,
+    antialiased ~2.5px stroke width)."""
+    hi_size = IMG_SIZE * SUPERSAMPLE
+    hi_pad = PADDING_PX * SUPERSAMPLE
+    inner = hi_size - 2 * hi_pad
 
-    Uses HTTP Range requests to fetch the .npy header plus the needed rows (~7.8 MB
-    for 10,000 samples instead of ~120 MB), falling back to a full download if needed.
-    """
-    data_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = data_dir / f"{class_name}.npy"
-    if dest_path.exists() and dest_path.stat().st_size > 0:
-        existing = np.load(dest_path, mmap_mode="r")
-        if existing.shape[0] >= samples_per_class:
-            return dest_path
+    # Compute tight bounding box across all stroke points so drawings are centered
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
 
-    encoded_name = urllib.parse.quote(f"{class_name}.npy")
-    url = f"{GCS_BASE_URL}/{encoded_name}"
-    tmp_path = data_dir / f"{class_name}.npy.part"
+    for stroke in drawing:
+        if len(stroke) < 2 or not stroke[0] or not stroke[1]:
+            continue
+        xs, ys = stroke[0], stroke[1]
+        for x in xs:
+            if x < min_x:
+                min_x = x
+            if x > max_x:
+                max_x = x
+        for y in ys:
+            if y < min_y:
+                min_y = y
+            if y > max_y:
+                max_y = y
 
-    bytes_needed = samples_per_class * IMAGE_BYTES + 4096
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "quick-draw-trainer/1.0",
-            "Range": f"bytes=0-{bytes_needed - 1}",
-        },
-    )
+    if not math.isfinite(min_x) or not math.isfinite(min_y):
+        return np.zeros((IMG_SIZE, IMG_SIZE), dtype=np.uint8)
 
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        status = getattr(resp, "status", 200)
-        if status == 206:
-            raw = resp.read()
-            buf = io.BytesIO(raw)
-            version = np_format.read_magic(buf)
-            if version == (1, 0):
-                shape, fortran_order, dtype = np_format.read_array_header_1_0(buf)
-            elif version == (2, 0):
-                shape, fortran_order, dtype = np_format.read_array_header_2_0(buf)
+    width = max(max_x - min_x, 1.0)
+    height = max(max_y - min_y, 1.0)
+    scale = inner / max(width, height)
+    offset_x = hi_pad + (inner - width * scale) / 2.0
+    offset_y = hi_pad + (inner - height * scale) / 2.0
+
+    radius = STROKE_WIDTH_HI // 2
+
+    if HAS_CV2:
+        canvas = np.zeros((hi_size, hi_size), dtype=np.uint8)
+        for stroke in drawing:
+            if len(stroke) < 2 or not stroke[0] or not stroke[1]:
+                continue
+            xs, ys = stroke[0], stroke[1]
+            n_pts = min(len(xs), len(ys))
+            if n_pts == 0:
+                continue
+            pts = np.empty((n_pts, 2), dtype=np.int32)
+            for i in range(n_pts):
+                pts[i, 0] = int(round((xs[i] - min_x) * scale + offset_x))
+                pts[i, 1] = int(round((ys[i] - min_y) * scale + offset_y))
+
+            if n_pts == 1:
+                cv2.circle(canvas, (int(pts[0, 0]), int(pts[0, 1])), radius, 255, -1, lineType=cv2.LINE_AA)
             else:
-                shape, fortran_order, dtype = np_format._read_array_header(buf, version)
+                cv2.polylines(
+                    canvas,
+                    [pts],
+                    isClosed=False,
+                    color=255,
+                    thickness=STROKE_WIDTH_HI,
+                    lineType=cv2.LINE_AA,
+                )
+        return cv2.resize(canvas, (IMG_SIZE, IMG_SIZE), interpolation=cv2.INTER_AREA)
 
-            if fortran_order or dtype != np.dtype(np.uint8) or len(shape) != 2 or shape[1] != IMAGE_BYTES:
-                raise ValueError(f"Unexpected .npy layout for '{class_name}': shape={shape}, dtype={dtype}")
-            if shape[0] < samples_per_class:
-                raise ValueError(f"Class '{class_name}' only has {shape[0]} samples, need {samples_per_class}.")
-
-            pixel_bytes = buf.read(samples_per_class * IMAGE_BYTES)
-            if len(pixel_bytes) < samples_per_class * IMAGE_BYTES:
-                raise IOError(f"Short range read for '{class_name}': got {len(pixel_bytes)} bytes")
-
-            arr = np.frombuffer(pixel_bytes, dtype=np.uint8).reshape((samples_per_class, IMAGE_BYTES))
-            with open(tmp_path, "wb") as out_f:
-                np.save(out_f, arr)
+    # Pillow fallback with 2x supersampling + LANCZOS antialiasing
+    img = Image.new("L", (hi_size, hi_size), 0)
+    draw = ImageDraw.Draw(img)
+    for stroke in drawing:
+        if len(stroke) < 2 or not stroke[0] or not stroke[1]:
+            continue
+        xs, ys = stroke[0], stroke[1]
+        n_pts = min(len(xs), len(ys))
+        if n_pts == 0:
+            continue
+        pts = [
+            (
+                (xs[i] - min_x) * scale + offset_x,
+                (ys[i] - min_y) * scale + offset_y,
+            )
+            for i in range(n_pts)
+        ]
+        if n_pts == 1:
+            x0, y0 = pts[0]
+            draw.ellipse((x0 - radius, y0 - radius, x0 + radius, y0 + radius), fill=255)
         else:
-            with open(tmp_path, "wb") as out_f:
-                while True:
-                    chunk = resp.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
+            draw.line(pts, fill=255, width=STROKE_WIDTH_HI, joint="curve")
+            for x0, y0 in (pts[0], pts[-1]):
+                draw.ellipse((x0 - radius, y0 - radius, x0 + radius, y0 + radius), fill=255)
 
-    tmp_path.replace(dest_path)
-    return dest_path
+    resized = img.resize((IMG_SIZE, IMG_SIZE), Image.Resampling.LANCZOS)
+    return np.asarray(resized, dtype=np.uint8)
 
 
-def download_all_classes(
+def _cache_filename(class_name: str) -> str:
+    return f"{class_name.replace(' ', '_')}_{IMG_SIZE}.npy"
+
+
+def fetch_class_samples(class_name: str, data_dir: Path, samples_per_class: int) -> Path:
+    """Stream simplified .ndjson for one class from GCS, stop as soon as
+    `samples_per_class` drawings with `recognized == True` are collected,
+    rasterize them to 64x64 uint8, and cache as a compact .npy file."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = data_dir / _cache_filename(class_name)
+
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        existing = np.load(cache_path, mmap_mode="r")
+        if existing.shape[0] >= samples_per_class and existing.shape[1:] == (IMG_SIZE, IMG_SIZE):
+            return cache_path
+
+    url = f"{GCS_SIMPLIFIED_URL}/{urllib.parse.quote(class_name)}.ndjson"
+    req = urllib.request.Request(url, headers={"User-Agent": "sketchsense-trainer/2.0"})
+
+    images = np.zeros((samples_per_class, IMG_SIZE, IMG_SIZE), dtype=np.uint8)
+    collected = 0
+
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        for raw_line in resp:
+            if not raw_line:
+                continue
+            record = json.loads(raw_line)
+            if not record.get("recognized", False):
+                continue
+            drawing = record.get("drawing")
+            if not drawing:
+                continue
+
+            images[collected] = rasterize_drawing(drawing)
+            collected += 1
+            if collected >= samples_per_class:
+                break
+
+    if collected < samples_per_class:
+        raise ValueError(
+            f"Class '{class_name}' only yielded {collected} recognized drawings, need {samples_per_class}."
+        )
+
+    tmp_path = data_dir / f"{_cache_filename(class_name)}.part"
+    with open(tmp_path, "wb") as out_f:
+        np.save(out_f, images)
+    tmp_path.replace(cache_path)
+    return cache_path
+
+
+def fetch_all_classes(
     classes: list[str],
     data_dir: Path,
     samples_per_class: int,
-    max_workers: int = 5,
+    max_workers: int = 6,
 ) -> dict[str, Path]:
-    """Download all class .npy files in parallel."""
-    print(f"Downloading {len(classes)} Quick, Draw! .npy datasets into {data_dir} ...")
+    """Stream and rasterize all classes in parallel."""
+    backend = "OpenCV" if HAS_CV2 else "Pillow"
+    print(
+        f"Streaming {len(classes)} Quick, Draw! simplified .ndjson classes "
+        f"({samples_per_class} recognized samples each, {IMG_SIZE}x{IMG_SIZE} via {backend}) ..."
+    )
     paths: dict[str, Path] = {}
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_cls = {
-            executor.submit(download_class_npy, cls, data_dir, samples_per_class): cls
+            executor.submit(fetch_class_samples, cls, data_dir, samples_per_class): cls
             for cls in classes
         }
+        completed = 0
         for future in as_completed(future_to_cls):
             cls = future_to_cls[future]
             path = future.result()
+            completed += 1
             size_mb = path.stat().st_size / (1024 * 1024)
-            print(f"  [ok] {cls:10s} ({size_mb:.2f} MB)")
+            print(f"  [{completed:2d}/{len(classes)}] {cls:14s} ({size_mb:.1f} MB cached)")
             paths[cls] = path
     return paths
 
 
-def load_dataset(
+def load_dataset_uint8(
     classes: list[str],
     paths: dict[str, Path],
     samples_per_class: int,
+    val_ratio: float = 0.15,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Load samples_per_class images per class, normalize to [0, 1], reshape to (28, 28, 1),
-    and return stratified train/validation splits (85% / 15%)."""
+    """Load rasterized samples as compact uint8 arrays in RAM (pre-allocated &
+    globally shuffled without extra float32 copies) and split 85% train / 15% val."""
     rng = np.random.default_rng(seed)
-    x_train_parts: list[np.ndarray] = []
-    y_train_parts: list[np.ndarray] = []
-    x_val_parts: list[np.ndarray] = []
-    y_val_parts: list[np.ndarray] = []
-
-    val_count = int(samples_per_class * 0.15)
+    val_count = int(samples_per_class * val_ratio)
     train_count = samples_per_class - val_count
+
+    total_train = len(classes) * train_count
+    total_val = len(classes) * val_count
+
+    x_train = np.empty((total_train, IMG_SIZE, IMG_SIZE, 1), dtype=np.uint8)
+    y_train = np.empty(total_train, dtype=np.int32)
+    x_val = np.empty((total_val, IMG_SIZE, IMG_SIZE, 1), dtype=np.uint8)
+    y_val = np.empty(total_val, dtype=np.int32)
+
+    train_slots = rng.permutation(total_train)
+    val_slots = rng.permutation(total_val)
 
     for class_idx, cls in enumerate(classes):
         arr = np.load(paths[cls], mmap_mode="r")
         if arr.shape[0] < samples_per_class:
             raise ValueError(
-                f"Class '{cls}' only has {arr.shape[0]} samples, need {samples_per_class}."
+                f"Class '{cls}' only has {arr.shape[0]} cached samples, need {samples_per_class}."
             )
-        subset = np.array(arr[:samples_per_class], dtype=np.float32) / 255.0
-        subset = subset.reshape((-1, 28, 28, 1))
-
+        subset = np.asarray(arr[:samples_per_class], dtype=np.uint8)
         perm = rng.permutation(samples_per_class)
         subset = subset[perm]
 
-        x_train_parts.append(subset[:train_count])
-        y_train_parts.append(np.full(train_count, class_idx, dtype=np.int32))
-        x_val_parts.append(subset[train_count:])
-        y_val_parts.append(np.full(val_count, class_idx, dtype=np.int32))
+        tr_start = class_idx * train_count
+        tr_idx = train_slots[tr_start : tr_start + train_count]
+        x_train[tr_idx, :, :, 0] = subset[:train_count]
+        y_train[tr_idx] = class_idx
 
-    x_train = np.concatenate(x_train_parts, axis=0)
-    y_train = np.concatenate(y_train_parts, axis=0)
-    x_val = np.concatenate(x_val_parts, axis=0)
-    y_val = np.concatenate(y_val_parts, axis=0)
+        va_start = class_idx * val_count
+        va_idx = val_slots[va_start : va_start + val_count]
+        x_val[va_idx, :, :, 0] = subset[train_count:]
+        y_val[va_idx] = class_idx
 
-    train_perm = rng.permutation(len(x_train))
-    val_perm = rng.permutation(len(x_val))
-
-    return (
-        x_train[train_perm],
-        y_train[train_perm],
-        x_val[val_perm],
-        y_val[val_perm],
-    )
+    return x_train, y_train, x_val, y_val
 
 
 def build_data_augmentation() -> keras.Sequential:
@@ -204,28 +322,36 @@ def make_datasets(
     batch_size: int,
     seed: int,
 ) -> tuple[tf.data.Dataset, tf.data.Dataset]:
-    """Build tf.data.Dataset pipelines with light augmentation applied only to training batches."""
+    """Build tf.data.Dataset pipelines that keep uint8 in RAM, normalize to float32 [0, 1]
+    on-the-fly per batch, and apply light augmentation to training batches only."""
     augmentation = build_data_augmentation()
     autotune = tf.data.AUTOTUNE
+
+    def preprocess_train(images: tf.Tensor, labels: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor]:
+        images = tf.cast(images, tf.float32) * (1.0 / 255.0)
+        images = augmentation(images, training=True)
+        return images, labels
+
+    def preprocess_val(images: tf.Tensor, labels: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor]:
+        images = tf.cast(images, tf.float32) * (1.0 / 255.0)
+        return images, labels
 
     train_ds = (
         tf.data.Dataset.from_tensor_slices((x_train, y_train))
         .shuffle(
-            buffer_size=min(len(x_train), 50_000),
+            buffer_size=min(len(x_train), 20_000),
             seed=seed,
             reshuffle_each_iteration=True,
         )
         .batch(batch_size)
-        .map(
-            lambda images, labels: (augmentation(images, training=True), labels),
-            num_parallel_calls=autotune,
-        )
+        .map(preprocess_train, num_parallel_calls=autotune)
         .prefetch(autotune)
     )
 
     val_ds = (
         tf.data.Dataset.from_tensor_slices((x_val, y_val))
         .batch(batch_size)
+        .map(preprocess_val, num_parallel_calls=autotune)
         .prefetch(autotune)
     )
 
@@ -233,23 +359,25 @@ def make_datasets(
 
 
 def build_model(num_classes: int) -> keras.Sequential:
-    """Build a lightweight 3-layer CNN (Conv2D -> MaxPooling -> Dropout -> Dense)."""
+    """Build a 4-block 64x64 CNN (Conv2D+MaxPooling x4 -> Flatten -> Dropout -> Dense)."""
     model = keras.Sequential(
         [
-            layers.InputLayer(shape=(28, 28, 1), name="input_1"),
+            layers.InputLayer(shape=(IMG_SIZE, IMG_SIZE, 1), name="input_1"),
             layers.Conv2D(32, (3, 3), padding="same", activation="relu", name="conv2d_1"),
             layers.MaxPooling2D(pool_size=(2, 2), name="max_pooling2d_1"),
             layers.Conv2D(64, (3, 3), padding="same", activation="relu", name="conv2d_2"),
             layers.MaxPooling2D(pool_size=(2, 2), name="max_pooling2d_2"),
             layers.Conv2D(96, (3, 3), padding="same", activation="relu", name="conv2d_3"),
             layers.MaxPooling2D(pool_size=(2, 2), name="max_pooling2d_3"),
+            layers.Conv2D(128, (3, 3), padding="same", activation="relu", name="conv2d_4"),
+            layers.MaxPooling2D(pool_size=(2, 2), name="max_pooling2d_4"),
             layers.Flatten(name="flatten_1"),
             layers.Dropout(0.3, name="dropout_1"),
-            layers.Dense(128, activation="relu", name="dense_1"),
+            layers.Dense(256, activation="relu", name="dense_1"),
             layers.Dropout(0.25, name="dropout_2"),
             layers.Dense(num_classes, activation="softmax", name="dense_2"),
         ],
-        name="quickdraw_cnn",
+        name="sketchsense_cnn_v2",
     )
     model.compile(
         optimizer=keras.optimizers.Adam(learning_rate=1e-3),
@@ -362,7 +490,7 @@ def export_tfjs_layers_model(model: keras.Sequential, output_dir: Path) -> None:
         {
             "class_name": "InputLayer",
             "config": {
-                "batch_input_shape": [None, 28, 28, 1],
+                "batch_input_shape": [None, IMG_SIZE, IMG_SIZE, 1],
                 "dtype": "float32",
                 "sparse": False,
                 "ragged": False,
@@ -437,19 +565,21 @@ def export_tfjs_layers_model(model: keras.Sequential, output_dir: Path) -> None:
 
     print(
         f"Exported TF.js LayersModel to {output_dir} "
-        f"({total_bytes / 1024:.1f} KB across {num_shards} shard(s))."
+        f"({total_bytes / (1024 * 1024):.2f} MB across {num_shards} shard(s))."
     )
 
 
 def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
 
-    parser = argparse.ArgumentParser(description="Train Quick, Draw! CNN and export to TF.js")
+    parser = argparse.ArgumentParser(
+        description="Train SketchSense v2 (40-class 64x64 CNN) and export to TF.js"
+    )
     parser.add_argument(
         "--data-dir",
         type=Path,
         default=repo_root / "training" / "data",
-        help="Directory to cache downloaded Quick, Draw! .npy files",
+        help="Directory to cache rasterized 64x64 Quick, Draw! .npy files",
     )
     parser.add_argument(
         "--output-dir",
@@ -463,8 +593,8 @@ def main() -> None:
         default=repo_root / "web" / "classes.json",
         help="Output path for ordered classes.json",
     )
-    parser.add_argument("--samples", type=int, default=10000, help="Samples per class (default: 10000)")
-    parser.add_argument("--epochs", type=int, default=12, help="Training epochs (default: 12)")
+    parser.add_argument("--samples", type=int, default=6000, help="Recognized samples per class (default: 6000)")
+    parser.add_argument("--epochs", type=int, default=15, help="Training epochs (default: 15)")
     parser.add_argument("--batch-size", type=int, default=128, help="Batch size (default: 128)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     args = parser.parse_args()
@@ -475,12 +605,13 @@ def main() -> None:
     print(f"TensorFlow {tf.__version__} | Keras {keras.__version__}")
     print(f"Classes ({len(CLASSES)}): {', '.join(CLASSES)}")
 
-    paths = download_all_classes(CLASSES, args.data_dir, samples_per_class=args.samples)
-    print(f"Loading {args.samples} samples per class...")
-    x_train, y_train, x_val, y_val = load_dataset(
+    paths = fetch_all_classes(CLASSES, args.data_dir, samples_per_class=args.samples)
+    print(f"Loading {args.samples} samples per class into uint8 RAM arrays...")
+    x_train, y_train, x_val, y_val = load_dataset_uint8(
         CLASSES, paths, samples_per_class=args.samples, seed=args.seed
     )
-    print(f"Dataset ready: train={x_train.shape}, val={x_val.shape}")
+    ram_mb = (x_train.nbytes + x_val.nbytes) / (1024 * 1024)
+    print(f"Dataset ready: train={x_train.shape}, val={x_val.shape} (uint8 RAM: {ram_mb:.1f} MB)")
 
     train_ds, val_ds = make_datasets(
         x_train, y_train, x_val, y_val, batch_size=args.batch_size, seed=args.seed
@@ -506,7 +637,7 @@ def main() -> None:
     ]
 
     print(f"Training for up to {args.epochs} epochs (batch_size={args.batch_size}) with augmentation...")
-    history = model.fit(
+    model.fit(
         train_ds,
         validation_data=val_ds,
         epochs=args.epochs,
@@ -521,14 +652,14 @@ def main() -> None:
 
     args.classes_path.parent.mkdir(parents=True, exist_ok=True)
     args.classes_path.write_text(json.dumps(CLASSES, indent=2) + "\n", encoding="utf-8")
-    print(f"Saved ordered class list to {args.classes_path}")
+    print(f"Saved ordered class list ({len(CLASSES)} classes) to {args.classes_path}")
 
-    # Save a quick sanity-check reference sample (first validation image + top prediction)
-    sample_idx = 0
-    sample_pred = model.predict(x_val[sample_idx : sample_idx + 1], verbose=0)[0]
+    # Sanity-check prediction on first validation image
+    sample_img = x_val[0:1].astype(np.float32) / 255.0
+    sample_pred = model.predict(sample_img, verbose=0)[0]
     top_idx = int(np.argmax(sample_pred))
     print(
-        f"Sanity check — true: {CLASSES[int(y_val[sample_idx])]}, "
+        f"Sanity check — true: {CLASSES[int(y_val[0])]}, "
         f"pred: {CLASSES[top_idx]} ({sample_pred[top_idx] * 100:.1f}%)"
     )
 

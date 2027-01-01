@@ -10,9 +10,10 @@
   const DEFAULT_STROKE_WIDTH = 20;
   const MIN_STROKE_WIDTH = 8;
   const MAX_STROKE_WIDTH = 32;
+  const ERASER_WIDTH_MULTIPLIER = 1.4;
   const CONTRAST_BOOST = 1.8;
-  const INPUT_SIZE = 28;
-  const BBOX_PADDING_RATIO = 0.14;
+  const INPUT_SIZE = 64;
+  const BBOX_PADDING_RATIO = 0.08;
 
   const CLASS_EMOJIS = {
     apple: "🍎",
@@ -30,6 +31,32 @@
     star: "⭐",
     sun: "☀️",
     umbrella: "☂️",
+    airplane: "✈️",
+    banana: "🍌",
+    book: "📖",
+    butterfly: "🦋",
+    camera: "📷",
+    cup: "☕",
+    diamond: "💎",
+    eyeglasses: "👓",
+    hamburger: "🍔",
+    hat: "🎩",
+    headphones: "🎧",
+    "ice cream": "🍦",
+    laptop: "💻",
+    leaf: "🍃",
+    lightning: "⚡",
+    moon: "🌙",
+    mountain: "⛰️",
+    mushroom: "🍄",
+    pizza: "🍕",
+    sailboat: "⛵",
+    scissors: "✂️",
+    "smiley face": "😊",
+    sword: "⚔️",
+    tree: "🌳",
+    watch: "⌚",
+    wristwatch: "⌚",
   };
 
   // DOM elements
@@ -39,16 +66,21 @@
   const previewCtx = previewCanvas.getContext("2d");
 
   const canvasEmptyPrompt = document.getElementById("canvasEmptyPrompt");
+  const canvasEmptyText = document.getElementById("canvasEmptyText");
   const penSizeSlider = document.getElementById("penSizeSlider");
   const penPreviewDot = document.getElementById("penPreviewDot");
   const penSizeValue = document.getElementById("penSizeValue");
+  const eraserBtn = document.getElementById("eraserBtn");
   const undoBtn = document.getElementById("undoBtn");
+  const redoBtn = document.getElementById("redoBtn");
   const clearBtn = document.getElementById("clearBtn");
+  const strokeHint = document.getElementById("strokeHint");
   const modelStatus = document.getElementById("modelStatus");
   const modelStatusText = document.getElementById("modelStatusText");
   const topGuessBanner = document.getElementById("topGuessBanner");
   const predictionsList = document.getElementById("predictionsList");
   const predictionMeta = document.getElementById("predictionMeta");
+  const classesTitle = document.getElementById("classesTitle");
   const classChips = document.getElementById("classChips");
 
   // Game Mode DOM
@@ -72,8 +104,8 @@
   const squareCanvas = document.createElement("canvas");
   const squareCtx = squareCanvas.getContext("2d", { willReadFrequently: true });
   const midCanvas = document.createElement("canvas");
-  midCanvas.width = 56;
-  midCanvas.height = 56;
+  midCanvas.width = INPUT_SIZE * 2;
+  midCanvas.height = INPUT_SIZE * 2;
   const midCtx = midCanvas.getContext("2d");
   const tinyCanvas = document.createElement("canvas");
   tinyCanvas.width = INPUT_SIZE;
@@ -84,8 +116,10 @@
   let model = null;
   let classes = [];
   let strokes = [];
+  let redoStack = [];
   let currentStroke = null;
   let currentStrokeWidth = DEFAULT_STROKE_WIDTH;
+  let activeTool = "pen"; // "pen" | "eraser"
   let activePointerId = null;
   let isDrawing = false;
   let predictionPending = false;
@@ -159,9 +193,28 @@
     }
   }
 
-  function configureStrokeStyle(ctx, width) {
-    ctx.strokeStyle = "#000000";
-    ctx.fillStyle = "#000000";
+  function setTool(tool) {
+    activeTool = tool === "eraser" ? "eraser" : "pen";
+    const isEraser = activeTool === "eraser";
+    if (eraserBtn) {
+      eraserBtn.classList.toggle("is-active", isEraser);
+      eraserBtn.setAttribute("aria-pressed", String(isEraser));
+    }
+    if (penPreviewDot) {
+      penPreviewDot.classList.toggle("is-eraser", isEraser);
+    }
+    drawCanvas.classList.toggle("is-eraser", isEraser);
+    if (strokeHint) {
+      strokeHint.textContent = isEraser
+        ? "Eraser active — drag to erase"
+        : "Draw with mouse or touch";
+    }
+  }
+
+  function configureStrokeStyle(ctx, width, tool) {
+    const color = tool === "eraser" ? "#ffffff" : "#000000";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
     ctx.lineWidth = width;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -169,8 +222,8 @@
 
   function drawSingleStroke(ctx, stroke) {
     if (!stroke || !stroke.points || stroke.points.length === 0) return;
-    const { points, width } = stroke;
-    configureStrokeStyle(ctx, width);
+    const { points, width, tool = "pen" } = stroke;
+    configureStrokeStyle(ctx, width, tool);
 
     if (points.length === 1) {
       ctx.beginPath();
@@ -206,6 +259,9 @@
     const hasStrokes =
       strokes.length > 0 || (currentStroke && currentStroke.points && currentStroke.points.length > 0);
     undoBtn.disabled = strokes.length === 0;
+    if (redoBtn) {
+      redoBtn.disabled = redoStack.length === 0;
+    }
     clearBtn.disabled = !hasStrokes;
     canvasEmptyPrompt.classList.toggle("is-hidden", hasStrokes);
   }
@@ -233,7 +289,12 @@
     isDrawing = true;
 
     const pt = getCanvasPoint(event);
-    currentStroke = { width: currentStrokeWidth, points: [pt] };
+    const strokeWidth =
+      activeTool === "eraser"
+        ? Math.round(currentStrokeWidth * ERASER_WIDTH_MULTIPLIER)
+        : currentStrokeWidth;
+    redoStack = [];
+    currentStroke = { tool: activeTool, width: strokeWidth, points: [pt] };
     drawSingleStroke(drawCtx, currentStroke);
     updateCanvasButtons();
   }
@@ -273,6 +334,7 @@
 
   function clearDrawing(resetPredictions = true) {
     strokes = [];
+    redoStack = [];
     currentStroke = null;
     isDrawing = false;
     activePointerId = null;
@@ -285,7 +347,8 @@
 
   function undoLastStroke() {
     if (strokes.length === 0) return;
-    strokes.pop();
+    const removed = strokes.pop();
+    redoStack.push(removed);
     redrawAllStrokes();
     if (strokes.length === 0) {
       resetPreviewSurface();
@@ -295,11 +358,19 @@
     }
   }
 
+  function redoLastStroke() {
+    if (redoStack.length === 0) return;
+    const restored = redoStack.pop();
+    strokes.push(restored);
+    redrawAllStrokes();
+    runPrediction();
+  }
+
   // ---------- Preprocessing Pipeline ----------
   // 1. Find tight bounding box of dark strokes on white canvas
-  // 2. Pad bounding box into a centered square with white background
-  // 3. Resize smoothly to 28x28
-  // 4. Invert colors (white stroke on black background) & normalize to [0, 1]
+  // 2. Pad bounding box into a centered square with white background (~4px margin at 64x64)
+  // 3. Resize smoothly to 64x64 via 128x128 intermediate step
+  // 4. Invert colors (white stroke on black background), boost contrast, & normalize to [0, 1]
 
   function preprocessCanvas() {
     const width = drawCanvas.width;
@@ -483,6 +554,12 @@
   }
 
   function renderClassChips() {
+    if (classesTitle) {
+      classesTitle.textContent = `${classes.length} Recognized Classes`;
+    }
+    if (canvasEmptyText) {
+      canvasEmptyText.textContent = `Sketch anything from the ${classes.length} categories`;
+    }
     classChips.innerHTML = "";
     for (const label of classes) {
       const chip = document.createElement("span");
@@ -601,6 +678,7 @@
     if (!gameMode || classes.length === 0) return;
     stopTimer();
     hideOverlay();
+    setTool("pen");
     clearDrawing(true);
 
     targetClass = pickRandomTarget();
@@ -698,8 +776,20 @@
 
   // ---------- Startup & Model Loading ----------
 
+  async function initTfBackend() {
+    try {
+      await tf.setBackend("webgl");
+      await tf.ready();
+    } catch (webglErr) {
+      console.warn("WebGL backend unavailable, falling back to CPU:", webglErr);
+      await tf.setBackend("cpu");
+      await tf.ready();
+    }
+  }
+
   async function initApp() {
     updatePenSizeUI(DEFAULT_STROKE_WIDTH);
+    setTool("pen");
     resetCanvasSurface();
     resetPreviewSurface();
     initPredictionsList();
@@ -709,6 +799,8 @@
     setStatus("loading", "Loading model…");
 
     try {
+      await initTfBackend();
+
       const [classesResp, loadedModel] = await Promise.all([
         fetch(CLASSES_URL).then((res) => {
           if (!res.ok) throw new Error(`Failed to fetch classes.json (${res.status})`);
@@ -721,11 +813,25 @@
       model = loadedModel;
       renderClassChips();
 
-      // Warm up WebGL/CPU shader pipeline once so first stroke is instant
-      tf.tidy(() => {
-        const dummy = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 1]);
-        model.predict(dummy);
-      });
+      // Warm up WebGL/CPU shader pipeline once (with automatic CPU fallback if WebGL fails)
+      try {
+        tf.tidy(() => {
+          const dummy = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 1]);
+          model.predict(dummy);
+        });
+      } catch (warmupErr) {
+        if (tf.getBackend() !== "cpu") {
+          console.warn("WebGL warm-up failed, switching to CPU backend:", warmupErr);
+          await tf.setBackend("cpu");
+          await tf.ready();
+          tf.tidy(() => {
+            const dummy = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 1]);
+            model.predict(dummy);
+          });
+        } else {
+          throw warmupErr;
+        }
+      }
 
       setStatus("ready", `Model ready (${classes.length} classes)`);
 
@@ -753,7 +859,16 @@
     });
   }
 
+  if (eraserBtn) {
+    eraserBtn.addEventListener("click", () => {
+      setTool(activeTool === "eraser" ? "pen" : "eraser");
+    });
+  }
+
   undoBtn.addEventListener("click", undoLastStroke);
+  if (redoBtn) {
+    redoBtn.addEventListener("click", redoLastStroke);
+  }
   clearBtn.addEventListener("click", () => clearDrawing(true));
 
   modeFreeBtn.addEventListener("click", () => setGameMode(false));
@@ -772,9 +887,17 @@
   });
 
   window.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && key === "z") {
       event.preventDefault();
-      undoLastStroke();
+      if (event.shiftKey) {
+        redoLastStroke();
+      } else {
+        undoLastStroke();
+      }
+    } else if ((event.ctrlKey || event.metaKey) && key === "y") {
+      event.preventDefault();
+      redoLastStroke();
     } else if (event.key === "Escape") {
       if (!gameOverlay.classList.contains("hidden") && typeof overlayNextAction === "function") {
         overlayNextAction();

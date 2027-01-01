@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SketchSense — Real-Time Client-Side Doodle Recognition</title>
-  <meta name="description" content="SketchSense is a 100% client-side AI doodle recognizer powered by TensorFlow.js. Draw one of 15 objects and watch the neural network guess in real time." />
+  <meta name="description" content="SketchSense is a 100% client-side AI doodle recognizer powered by TensorFlow.js. Draw any recognized object and watch the neural network guess in real time." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -87,7 +87,7 @@
             <span id="strokeHint" class="subtle-hint">Draw with mouse or touch</span>
           </div>
           <div class="toolbar">
-            <div class="pen-control" title="Adjust pen thickness (8px–32px)">
+            <div class="pen-control" title="Adjust pen / eraser thickness (8px–32px)">
               <label for="penSizeSlider" class="pen-label">Pen Size</label>
               <span class="pen-preview-frame" aria-hidden="true">
                 <span id="penPreviewDot" class="pen-preview-dot"></span>
@@ -104,8 +104,14 @@
               />
               <span id="penSizeValue" class="pen-value">20px</span>
             </div>
+            <button id="eraserBtn" class="btn btn-tool" type="button" aria-pressed="false" title="Toggle Eraser tool">
+              Eraser
+            </button>
             <button id="undoBtn" class="btn btn-secondary" type="button" disabled title="Undo last stroke (Ctrl+Z)">
               Undo
+            </button>
+            <button id="redoBtn" class="btn btn-secondary" type="button" disabled title="Redo stroke (Ctrl+Y / Ctrl+Shift+Z)">
+              Redo
             </button>
             <button id="clearBtn" class="btn btn-danger-soft" type="button" disabled title="Clear canvas (Esc)">
               Clear
@@ -123,7 +129,7 @@
 
           <div id="canvasEmptyPrompt" class="canvas-placeholder" aria-hidden="true">
             <span class="placeholder-icon">🎨</span>
-            <span>Sketch anything from the 15 categories</span>
+            <span id="canvasEmptyText">Sketch anything from the recognized categories</span>
           </div>
 
           <!-- Game Mode Win / Timeout Overlay -->
@@ -146,9 +152,9 @@
               <h2 class="card-title">Top-5 Predictions</h2>
               <p id="predictionMeta" class="subtle-hint">Updates automatically after each stroke</p>
             </div>
-            <div class="preview-box" title="Exact 28×28 inverted grayscale tensor sent to the CNN">
-              <canvas id="previewCanvas" width="28" height="28" aria-label="28 by 28 model input preview"></canvas>
-              <span class="preview-caption">28×28</span>
+            <div class="preview-box" title="Exact 64×64 inverted grayscale tensor sent to the CNN">
+              <canvas id="previewCanvas" width="64" height="64" aria-label="64 by 64 model input preview"></canvas>
+              <span class="preview-caption">64×64</span>
             </div>
           </div>
 
@@ -163,7 +169,7 @@
 
         <section class="card classes-card" aria-label="Supported doodle categories">
           <div class="card-header compact">
-            <h2 class="card-title">15 Recognized Classes</h2>
+            <h2 id="classesTitle" class="card-title">Recognized Classes</h2>
             <span class="subtle-hint">Try drawing any of these</span>
           </div>
           <div id="classChips" class="class-chips">

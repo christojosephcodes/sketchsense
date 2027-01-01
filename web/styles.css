@@ -369,16 +369,18 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
 }
 
 .pen-control {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   padding: 5px 10px;
   border-radius: 10px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
+  max-width: 100%;
 }
 
 .pen-label {
@@ -405,11 +407,16 @@ body {
   height: 14px;
   border-radius: 50%;
   background: var(--ink);
-  transition: width 0.1s ease, height 0.1s ease;
+  transition: width 0.1s ease, height 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.pen-preview-dot.is-eraser {
+  background: #ffffff;
+  border: 2px solid var(--ink);
 }
 
 .pen-slider {
-  width: 82px;
+  width: 78px;
   margin: 0;
   accent-color: var(--text);
   cursor: pointer;
@@ -470,6 +477,23 @@ body {
   background: var(--surface-muted);
 }
 
+.btn-tool {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.btn-tool:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.btn-tool.is-active {
+  background: var(--text);
+  color: #ffffff;
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .btn-danger-soft {
   background: var(--danger-soft);
   color: #991b1b;
@@ -500,6 +524,10 @@ body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+#drawCanvas.is-eraser {
+  cursor: cell;
 }
 
 .canvas-placeholder {
@@ -591,13 +619,12 @@ body {
 }
 
 #previewCanvas {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   border-radius: 8px;
   background: #000000;
   border: 1px solid var(--border-strong);
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  image-rendering: auto;
 }
 
 .preview-caption {
@@ -737,18 +764,21 @@ body {
 .class-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .class-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
+  gap: 4px;
+  padding: 4px 9px;
   border-radius: 999px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 600;
   text-transform: capitalize;
   color: var(--text);

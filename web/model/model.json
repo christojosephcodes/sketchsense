@@ -8,15 +8,15 @@
     "model_config": {
       "class_name": "Sequential",
       "config": {
-        "name": "quickdraw_cnn",
+        "name": "sketchsense_cnn_v2",
         "layers": [
           {
             "class_name": "InputLayer",
             "config": {
               "batch_input_shape": [
                 null,
-                28,
-                28,
+                64,
+                64,
                 1
               ],
               "dtype": "float32",
@@ -203,6 +203,65 @@
             }
           },
           {
+            "class_name": "Conv2D",
+            "config": {
+              "name": "conv2d_4",
+              "trainable": true,
+              "dtype": "float32",
+              "filters": 128,
+              "kernel_size": [
+                3,
+                3
+              ],
+              "strides": [
+                1,
+                1
+              ],
+              "padding": "same",
+              "data_format": "channels_last",
+              "dilation_rate": [
+                1,
+                1
+              ],
+              "groups": 1,
+              "activation": "relu",
+              "use_bias": true,
+              "kernel_initializer": {
+                "class_name": "GlorotUniform",
+                "config": {
+                  "seed": null
+                }
+              },
+              "bias_initializer": {
+                "class_name": "Zeros",
+                "config": {}
+              },
+              "kernel_regularizer": null,
+              "bias_regularizer": null,
+              "activity_regularizer": null,
+              "kernel_constraint": null,
+              "bias_constraint": null
+            }
+          },
+          {
+            "class_name": "MaxPooling2D",
+            "config": {
+              "name": "max_pooling2d_4",
+              "trainable": true,
+              "dtype": "float32",
+              "pool_size": [
+                2,
+                2
+              ],
+              "padding": "valid",
+              "strides": [
+                2,
+                2
+              ],
+              "data_format": "channels_last"
+            }
+          },
+          {
             "class_name": "Flatten",
             "config": {
               "name": "flatten_1",
@@ -228,7 +287,7 @@
               "name": "dense_1",
               "trainable": true,
               "dtype": "float32",
-              "units": 128,
+              "units": 256,
               "activation": "relu",
               "use_bias": true,
               "kernel_initializer": {
@@ -265,7 +324,7 @@
               "name": "dense_2",
               "trainable": true,
               "dtype": "float32",
-              "units": 15,
+              "units": 40,
               "activation": "softmax",
               "use_bias": true,
               "kernel_initializer": {
@@ -347,32 +406,49 @@
           "dtype": "float32"
         },
         {
+          "name": "conv2d_4/kernel",
+          "shape": [
+            3,
+            3,
+            96,
+            128
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "conv2d_4/bias",
+          "shape": [
+            128
+          ],
+          "dtype": "float32"
+        },
+        {
           "name": "dense_1/kernel",
           "shape": [
-            864,
-            128
+            2048,
+            256
           ],
           "dtype": "float32"
         },
         {
           "name": "dense_1/bias",
           "shape": [
-            128
+            256
           ],
           "dtype": "float32"
         },
         {
           "name": "dense_2/kernel",
           "shape": [
-            128,
-            15
+            256,
+            40
           ],
           "dtype": "float32"
         },
         {
           "name": "dense_2/bias",
           "shape": [
-            15
+            40
           ],
           "dtype": "float32"
         }
